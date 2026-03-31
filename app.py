@@ -51,141 +51,80 @@ def get_today_str():
     """Get today's date in IST string format"""
     return str(get_ist_now().date())
 
-def load_cached_creds():
+def load_cached_token():
     if os.path.exists(TOKEN_FILE):
         try:
             with open(TOKEN_FILE, "r") as f:
                 data = json.load(f)
-                
-                cached_client_id = data.get("client_id")
-                cached_token = data.get("token")
-                
-                # Token is valid only for today
-                if data.get("date") != get_today_str():
-                    cached_token = None
-                
-                return cached_token, cached_client_id
+                if data.get("date") == get_today_str():
+                    return data.get("token")
         except:
             pass
-    return None, None
+    return None
 
-def save_creds_to_cache(token, client_id):
+def save_token_to_cache(token):
     with open(TOKEN_FILE, "w") as f:
-        json.dump({"token": token, "client_id": client_id, "date": get_today_str()}, f)
+        json.dump({"token": token, "date": get_today_str()}, f)
 
-# Input for Access Token and Client ID (Frontend Only)
-cached_token, cached_client_id = load_cached_creds()
-client_id = st.sidebar.text_input("Enter Client ID", value=cached_client_id if cached_client_id else "")
+# Input for Access Token (Frontend Only)
+cached_token = load_cached_token()
 access_token = st.sidebar.text_input("Enter Access Token", type="password", value=cached_token if cached_token else "")
 
-if access_token and client_id:
-    # If user entered new creds, save them
-    if access_token != cached_token or client_id != cached_client_id:
-        save_creds_to_cache(access_token, client_id)
-        st.sidebar.success("✅ Credentials Saved for Today")
+if access_token:
+    # If user entered a new token, save it
+    if access_token != cached_token:
+        save_token_to_cache(access_token)
+        st.sidebar.success("✅ New Token Saved for Today")
     else:
-        st.sidebar.success("✅ Credentials Loaded from Cache (Valid for Today)")
+        st.sidebar.success("✅ Token Loaded from Cache (Valid for Today)")
 else:
-    st.warning("Please enter your Client ID and Access Token in the sidebar to proceed.")
+    st.warning("Please enter your Access Token in the sidebar to proceed.")
     st.stop()
 
-# --- Auto-Refresh Controls ---
-st.sidebar.markdown("---")
-st.sidebar.header("Auto-Refresh Settings")
-atm_mode = st.sidebar.radio("ATM Strike Based On:", ("Fixed (Open Price)", "Dynamic (LTP)"), index=0)
-auto_refresh = st.sidebar.checkbox("Enable Auto-Refresh", value=False)
-refresh_interval = st.sidebar.number_input("Refresh Interval (seconds)", min_value=5, value=30, step=5)
-
 # --- Instruments Data Synchronization ---
-INSTRUMENTS_FILE = 'api-scrip-master.csv'
+INSTRUMENTS_URL = "https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz"
+INSTRUMENTS_FILE = 'NSE.json'
 CACHE_FILE = 'instruments_cache.pkl'
-
-def get_file_date(filepath):
-    if not os.path.exists(filepath):
-        return None
-    return datetime.datetime.fromtimestamp(os.path.getmtime(filepath)).date()
 
 def is_file_fresh(filepath):
     """Check if file exists and is from today"""
-    f_date = get_file_date(filepath)
-    if f_date:
-        return f_date == datetime.date.today()
-    return False
-
-# Sidebar: Scrip Master Management
-st.sidebar.markdown("---")
-st.sidebar.header("Data Management")
-
-SCRIP_MASTER_URL = "https://images.dhan.co/api-data/api-scrip-master.csv"
-
-def download_scrip_master():
+    if not os.path.exists(filepath):
+        return False
     try:
-        response = requests.get(SCRIP_MASTER_URL, timeout=30)
-        response.raise_for_status()
-        with open(INSTRUMENTS_FILE, 'wb') as f:
-            f.write(response.content)
-        return True, "Download successful"
-    except Exception as e:
-        return False, str(e)
+        file_time = datetime.datetime.fromtimestamp(os.path.getmtime(filepath))
+        return file_time.date() == datetime.date.today()
+    except:
+        return False
 
-file_date = get_file_date(INSTRUMENTS_FILE)
-is_fresh = False
-if file_date:
-    is_fresh = (file_date == datetime.date.today())
-
-# Auto-download if missing or not fresh
-if not is_fresh:
-    status_placeholder = st.sidebar.empty()
-    status_placeholder.info("⏳ Scrip Master outdated/missing. Downloading...")
+def download_and_extract_instruments():
+    """Download and unzip instruments file to NSE.json"""
+    status_placeholder = st.empty()
+    status_placeholder.info("Downloading latest NSE.json from Upstox...")
     
-    success, msg = download_scrip_master()
-    if success:
-        # Clear cache to force reload
-        if os.path.exists(CACHE_FILE):
-            os.remove(CACHE_FILE)
-        st.cache_data.clear()
+    try:
+        # Download
+        response = requests.get(INSTRUMENTS_URL, stream=True)
+        response.raise_for_status()
         
-        status_placeholder.success(f"✅ Updated Scrip Master ({get_today_str()})")
-        is_fresh = True
-    else:
-        status_placeholder.error(f"❌ Auto-download failed: {msg}")
-
-# Display status if fresh (or became fresh)
-if is_fresh:
-    st.sidebar.success(f"✅ Scrip Master: Up to date")
-    st.sidebar.caption(f"Date: {get_today_str()}")
-else:
-    # Fallback UI if download failed
-    if st.sidebar.button("� Retry Download"):
-        with st.sidebar.status("Retrying..."):
-            success, msg = download_scrip_master()
-            if success:
-                if os.path.exists(CACHE_FILE):
-                    os.remove(CACHE_FILE)
-                st.cache_data.clear()
-                st.success("Updated!")
-                st.rerun()
-            else:
-                st.error(f"Failed: {msg}")
-
-with st.sidebar.expander("📂 Upload Manually"):
-    uploaded_file = st.file_uploader("Select 'api-scrip-master.csv'", type=['csv'])
-    if uploaded_file is not None:
-        try:
-            # Save the file
-            with open(INSTRUMENTS_FILE, "wb") as f:
-                f.write(uploaded_file.getbuffer())
-            
-            # Clear cache to force reload
-            if os.path.exists(CACHE_FILE):
-                os.remove(CACHE_FILE)
-            st.cache_data.clear()
-            
-            st.success("File updated! Reloading...")
-            time.sleep(1)
-            st.rerun()
-        except Exception as e:
-            st.error(f"Error: {e}")
+        status_placeholder.info("Extracting NSE.json...")
+        
+        # Decompress and Save to File
+        with gzip.GzipFile(fileobj=response.raw) as gz:
+            with open(INSTRUMENTS_FILE, 'wb') as f_out:
+                while True:
+                    chunk = gz.read(1024*1024) # Read in chunks
+                    if not chunk:
+                        break
+                    f_out.write(chunk)
+                    
+        status_placeholder.success("NSE.json updated successfully!")
+        time.sleep(1)
+        status_placeholder.empty()
+        return True
+        
+    except Exception as e:
+        status_placeholder.error(f"Failed to update instruments: {e}")
+        return False
 
 # --- Data Loading ---
 @st.cache_data(ttl=3600*4, show_spinner=False)  # Cache for 4 hours
@@ -200,117 +139,81 @@ def load_data():
         except Exception:
             df = None
 
-    # 2. If no cache, load from CSV
+    # 2. If no cache, load from raw JSON
     if df is None:
-        if not os.path.exists(INSTRUMENTS_FILE):
-            st.error(f"Instruments file not found: {INSTRUMENTS_FILE}")
-            return pd.DataFrame(), pd.DataFrame()
+        # Check freshness and download if needed
+        if not is_file_fresh(INSTRUMENTS_FILE):
+            if not download_and_extract_instruments():
+                 # If download failed, try to use existing file
+                 if not os.path.exists(INSTRUMENTS_FILE):
+                     return pd.DataFrame(), pd.DataFrame()
 
-        # Load and Filter CSV directly
+        # Load and Filter NSE.json directly
         try:
-            # Read CSV
-            # Columns: SEM_EXM_EXCH_ID,SEM_SEGMENT,SEM_SMST_SECURITY_ID,SEM_INSTRUMENT_NAME,SEM_EXPIRY_CODE,SEM_TRADING_SYMBOL,
-            # SEM_LOT_UNITS,SEM_CUSTOM_SYMBOL,SEM_EXPIRY_DATE,SEM_STRIKE_PRICE,SEM_OPTION_TYPE,SEM_TICK_SIZE,
-            # SEM_EXPIRY_FLAG,SEM_EXCH_INSTRUMENT_TYPE,SEM_SERIES,SM_SYMBOL_NAME
-            
-            # We only need specific columns to save memory
-            usecols = [
-                'SEM_EXM_EXCH_ID', 'SEM_SEGMENT', 'SEM_SMST_SECURITY_ID', 'SEM_INSTRUMENT_NAME',
-                'SEM_EXPIRY_DATE', 'SEM_STRIKE_PRICE', 'SEM_OPTION_TYPE', 'SEM_LOT_UNITS',
-                'SM_SYMBOL_NAME', 'SEM_TRADING_SYMBOL'
+            with open(INSTRUMENTS_FILE, 'r') as f:
+                data = json.load(f)
+                
+            # Filter list before creating DataFrame
+            filtered_data = [
+                row for row in data 
+                if row.get('segment') == 'NSE_FO' and row.get('asset_type') in ['EQUITY', 'INDEX']
             ]
             
-            chunk_list = []
-            chunk_size = 50000
-            
-            # Read in chunks to filter efficiently
-            for chunk in pd.read_csv(INSTRUMENTS_FILE, usecols=usecols, chunksize=chunk_size):
-                # Filter for NSE Derivatives (NSE FO)
-                # SEM_EXM_EXCH_ID == 'NSE' and SEM_SEGMENT == 'D'
-                filtered = chunk[
-                    (chunk['SEM_EXM_EXCH_ID'] == 'NSE') & 
-                    (chunk['SEM_SEGMENT'] == 'D')
-                ]
-                if not filtered.empty:
-                    chunk_list.append(filtered)
-            
-            if not chunk_list:
-                return pd.DataFrame(), pd.DataFrame()
-                
-            df = pd.concat(chunk_list, ignore_index=True)
-            
-            # Rename columns to match app logic
-            df.rename(columns={
-                'SEM_SMST_SECURITY_ID': 'instrument_key', # We'll use ID as key
-                'SM_SYMBOL_NAME': 'name',
-                'SEM_EXPIRY_DATE': 'expiry_date',
-                'SEM_STRIKE_PRICE': 'strike_price',
-                'SEM_LOT_UNITS': 'lot_size',
-                'SEM_TRADING_SYMBOL': 'trading_symbol'
-            }, inplace=True)
+            del data # Free huge memory immediately
 
-            # Fix for missing name (SM_SYMBOL_NAME) in Dhan CSV
-            # Many rows have empty SM_SYMBOL_NAME, so we derive it from trading_symbol
-            # Format: SYMBOL-Expiry-Strike-Type or SYMBOL-Expiry-FUT
-            if 'name' in df.columns:
-                 # Fill NaN or empty strings
-                 mask = df['name'].isna() | (df['name'] == '')
-                 if mask.any():
-                     df.loc[mask, 'name'] = df.loc[mask, 'trading_symbol'].apply(lambda x: str(x).split('-')[0] if pd.notnull(x) else None)
-            
-            # Determine instrument_type (FUT/CE/PE)
-            def get_instr_type(row):
-                instr_name = str(row['SEM_INSTRUMENT_NAME']).upper()
-                if 'FUT' in instr_name:
-                    return 'FUT'
-                elif 'OPT' in instr_name:
-                    return row['SEM_OPTION_TYPE'] # CE or PE
-                return None
+            if not filtered_data:
+                 return pd.DataFrame(), pd.DataFrame()
 
-            df['instrument_type'] = df.apply(get_instr_type, axis=1)
-            
-            # Filter out rows where instrument_type is None
-            df = df[df['instrument_type'].notna()]
-            
-            # Convert expiry_date to datetime
-            df['expiry_date'] = pd.to_datetime(df['expiry_date'])
-            
-            # Ensure instrument_key is string
-            df['instrument_key'] = df['instrument_key'].astype(str)
+            # Convert to DataFrame
+            df = pd.DataFrame(filtered_data)
+            del filtered_data # Free list memory
             
             # Save to fast cache for next run
             df.to_pickle(CACHE_FILE)
             
         except Exception as e:
-            st.error(f"Error loading instruments: {e}")
+            st.error(f"Error loading NSE.json: {e}")
             return pd.DataFrame(), pd.DataFrame()
 
     # --- Process DataFrames ---
     
-    # 1. Options DF (CE/PE)
-    options_df = df[df['instrument_type'].isin(['CE', 'PE'])].copy()
+    # 1. Options DF (All NSE_FO EQUITY/INDEX)
+    options_df = df.copy()
     
     # 2. Futures DF (Current Month FUT)
-    df_fut = df[df['instrument_type'] == 'FUT'].copy()
+    df_fut = df[df['instrument_type'].str.contains('FUT', na=False)].copy()
     
     # Filter for Near Month Expiry (Nearest valid expiry >= Today)
-    if not df_fut.empty:
+    if 'expiry' in df_fut.columns:
+        # Convert expiry from milliseconds to datetime for filtering
+        df_fut['expiry_dt'] = pd.to_datetime(df_fut['expiry'], unit='ms')
+        
         # Use IST date for comparison
         current_date = get_ist_now().date()
         
         # Filter futures that haven't expired yet
-        active_futures = df_fut[df_fut['expiry_date'].dt.date >= current_date]
+        active_futures = df_fut[df_fut['expiry_dt'].dt.date >= current_date]
         
         if not active_futures.empty:
             # Find the nearest expiry date across ALL active futures
-            nearest_expiry = active_futures['expiry_date'].min()
+            nearest_expiry = active_futures['expiry_dt'].min()
             
             # Filter only futures matching this nearest expiry
-            df_fut = active_futures[active_futures['expiry_date'] == nearest_expiry]
+            df_fut = active_futures[active_futures['expiry_dt'] == nearest_expiry]
         else:
             df_fut = pd.DataFrame()
 
+        # Drop temp column
+        if not df_fut.empty:
+            df_fut = df_fut.drop(columns=['expiry_dt'])
+        
     futures_df = df_fut
+        
+    # Convert expiry to datetime
+    if 'expiry' in futures_df.columns:
+        futures_df['expiry_date'] = pd.to_datetime(futures_df['expiry'], unit='ms')
+    if 'expiry' in options_df.columns:
+        options_df['expiry_date'] = pd.to_datetime(options_df['expiry'], unit='ms')
     
     return futures_df, options_df
 
@@ -325,124 +228,70 @@ if futures_df.empty or options_df.empty:
     st.stop()
 
 # --- API Functions ---
-def get_ohlc(instrument_keys, token, client_id):
-    url = "https://api.dhan.co/v2/marketfeed/ohlc"
-    
-    # Ensure keys are integers if possible, Dhan expects ints in list
+def get_ohlc(instrument_key, token):
+    url = "https://api.upstox.com/v3/market-quote/ohlc"
+    params = {
+        'instrument_key': instrument_key,
+        'interval': '1d'
+    }
+    headers = {
+        'Accept': 'application/json',
+        'Authorization': f'Bearer {token}',
+        'Cache-Control': 'no-cache',
+        'Pragma': 'no-cache'
+    }
     try:
-        keys_list = [int(k) for k in instrument_keys]
-    except:
-        keys_list = instrument_keys
-        
-    payload = {
-        "NSE_FNO": keys_list
-    }
-    
-    headers = {
-        'Accept': 'application/json',
-        'Content-Type': 'application/json',
-        'access-token': token,
-        'client-id': client_id
-    }
-    
-    max_retries = 3
-    for attempt in range(max_retries):
-        try:
-            response = requests.post(url, headers=headers, json=payload, timeout=10)
-            
-            if response.status_code == 429:
-                # Rate limit exceeded, wait and retry
-                time.sleep(1 + attempt)
-                continue
-                
-            response.raise_for_status()
-            data = response.json()
-            if data.get('status') == 'success':
-                # Return the nested dictionary for NSE_FNO
-                # Format: {'49081': {'last_price': ..., 'ohlc': {...}}}
-                return data.get('data', {}).get('NSE_FNO', {})
-            else:
-                break # Non-retriable error
-                
-        except Exception as e:
-            # st.error(f"Error fetching OHLC: {e}") 
-            pass
-        
-        # If we got here (exception or non-200 that isn't 429), break or retry?
-        # Usually exception means network error, so maybe retry
-        time.sleep(0.5)
-        
+        response = requests.get(url, headers=headers, params=params, timeout=10)
+        response.raise_for_status()
+        data = response.json()
+        if data['status'] == 'success':
+            return data['data']
+    except Exception as e:
+        # st.error(f"Error fetching OHLC: {e}") # Suppress individual errors for batch
+        pass
     return {}
 
-def get_ltp(instrument_keys, token, client_id):
-    url = "https://api.dhan.co/v2/marketfeed/quote"
-    
-    # Ensure keys are valid integers, filter out any bad ones
-    keys_list = []
-    for k in instrument_keys:
-        try:
-            keys_list.append(int(k))
-        except:
-            pass
-            
-    if not keys_list:
-        return {}
-
-    payload = {
-        "NSE_FNO": keys_list
-    }
-    
+def get_ltp(instrument_keys, token):
+    url = "https://api.upstox.com/v3/market-quote/ltp"
+    params = {'instrument_key': instrument_keys}
     headers = {
         'Accept': 'application/json',
-        'Content-Type': 'application/json',
-        'access-token': token,
-        'client-id': client_id
+        'Authorization': f'Bearer {token}',
+        'Cache-Control': 'no-cache'
     }
-    
-    max_retries = 3
-    for attempt in range(max_retries):
-        try:
-            response = requests.post(url, headers=headers, json=payload, timeout=10)
-            
-            if response.status_code == 429:
-                # Rate Limit
-                time.sleep(1 + attempt) # Backoff: 1s, 2s, 3s
-                continue
-            
-            if response.status_code != 200:
-                 # Only show error if it's the last attempt or critical
-                 if attempt == max_retries - 1:
-                     st.error(f"Dhan API HTTP Error {response.status_code}: {response.text[:200]}")
-                 return {}
-
-            try:
-                data = response.json()
-            except:
-                if attempt == max_retries - 1:
-                    st.error(f"Dhan API Invalid JSON: {response.text[:200]}")
-                return {}
-
-            if data.get('status') == 'success':
-                 # Format: {'49081': {'last_price': ..., 'volume': ...}}
-                result = data.get('data', {}).get('NSE_FNO', {})
-                return result
-            else:
-                 # API returned error status
-                 if attempt == max_retries - 1:
-                     st.error(f"Dhan API Error Response: {data}")
-                 # break # Don't retry logic errors? Actually maybe some are transient
-                 return {}
-                 
-        except Exception as e:
-            if attempt == max_retries - 1:
-                st.error(f"Dhan API Request Exception: {str(e)}")
-            time.sleep(0.5)
-            pass
-            
+    try:
+        response = requests.get(url, headers=headers, params=params, timeout=10)
+        response.raise_for_status()
+        data = response.json()
+        if data['status'] == 'success':
+            return data['data']
+    except Exception as e:
+        st.error(f"Error fetching LTP: {e}")
+        print(f"LTP Fetch Error: {e}")
+        pass
     return {}
+
+# Helper function to find data by token
+def find_data_by_token(token, data_dict):
+    if not data_dict: return None
+    # 1. Try direct key lookup
+    if token in data_dict: return data_dict[token]
+    if token.replace('|', ':') in data_dict: return data_dict[token.replace('|', ':')]
+    
+    # 2. Iterate and match instrument_token field
+    for key, value in data_dict.items():
+        if value.get('instrument_token') == token:
+            return value
+    return None
 
 # --- Main Logic ---
 
+# Auto-Refresh Controls
+st.sidebar.markdown("---")
+st.sidebar.header("Auto-Refresh Settings")
+atm_mode = st.sidebar.radio("ATM Strike Based On:", ("Fixed (Open Price)", "Dynamic (LTP)"), index=0)
+auto_refresh = st.sidebar.checkbox("Enable Auto-Refresh", value=False)
+refresh_interval = st.sidebar.number_input("Refresh Interval (seconds)", min_value=5, value=30, step=5)
 
 # Determine if we should run
 run_once = False
@@ -487,7 +336,7 @@ if should_run:
         all_results = []
         
         # Batch processing for Futures OHLC
-        chunk_size = 1000 # Dhan API supports up to 1000 keys
+        chunk_size = 20
         future_records = unique_futures.to_dict('records')
         total_records = len(future_records)
         
@@ -511,16 +360,28 @@ if should_run:
         
         # Function to process a single chunk of futures
         def fetch_futures_chunk(chunk):
-            keys = [r['instrument_key'] for r in chunk]
-            ohlc_data = get_ohlc(keys, access_token, client_id)
+            keys = ",".join([r['instrument_key'] for r in chunk])
+            ohlc_data = get_ohlc(keys, access_token)
             results = {}
             if ohlc_data:
+                # Normalize keys
+                lookup_map = {}
+                for k, v in ohlc_data.items():
+                    lookup_map[k] = v
+                    if 'instrument_token' in v:
+                        lookup_map[v['instrument_token']] = v
+                
                 for record in chunk:
                     key = record['instrument_key']
-                    # Dhan returns data by key (which is security ID string)
-                    data = ohlc_data.get(str(key))
-                    if data and 'ohlc' in data:
-                        results[record['name']] = data['ohlc'].get(price_key, 0.0)
+                    data = lookup_map.get(key)
+                    if not data:
+                        alt_key = key.replace('|', ':')
+                        data = lookup_map.get(alt_key)
+                    
+                    if data:
+                        ohlc_source = data.get('live_ohlc') or data.get('prev_ohlc')
+                        if ohlc_source:
+                            results[record['name']] = ohlc_source.get(price_key, 0.0)
             return results
 
         # Parallel Execution for Futures
@@ -560,7 +421,7 @@ if should_run:
             f_expiry = f_rec['expiry_date'].date()
             
             # Extract short symbol for display
-            short_symbol = f_rec.get('name') or symbol
+            short_symbol = f_rec.get('asset_symbol') or f_rec.get('underlying_symbol') or symbol
             
             opts = opts_group[opts_group['expiry_date_obj'] == f_expiry]
             
@@ -598,7 +459,8 @@ if should_run:
         total_opt_keys = len(option_keys_to_fetch)
         
         def fetch_options_chunk(chunk_keys):
-            return get_ltp(chunk_keys, access_token, client_id)
+            keys_str = ",".join(chunk_keys)
+            return get_ltp(keys_str, access_token)
 
         if total_opt_keys > 0:
             opt_chunks = [option_keys_to_fetch[i:i+chunk_size] for i in range(0, total_opt_keys, chunk_size)]
@@ -629,7 +491,7 @@ if should_run:
             all_results = []
             
             # Batch processing for Futures OHLC
-            chunk_size = 1000  # Dhan API supports up to 1000 keys per request
+            chunk_size = 20
             future_records = unique_futures.to_dict('records')
             total_records = len(future_records)
             
@@ -649,37 +511,49 @@ if should_run:
             total_chunks = len(chunks)
             
             def fetch_futures_chunk(chunk):
-                keys = [r['instrument_key'] for r in chunk]
-                ohlc_data = get_ohlc(keys, access_token, client_id)
+                keys = ",".join([r['instrument_key'] for r in chunk])
+                ohlc_data = get_ohlc(keys, access_token)
                 results = {}
                 if ohlc_data:
+                    lookup_map = {}
+                    for k, v in ohlc_data.items():
+                        lookup_map[k] = v
+                        if 'instrument_token' in v:
+                            lookup_map[v['instrument_token']] = v
+                    
                     for record in chunk:
                         key = record['instrument_key']
-                        data = ohlc_data.get(str(key))
-                        if data and 'ohlc' in data:
-                            results[record['name']] = data['ohlc'].get(price_key, 0.0)
+                        data = lookup_map.get(key)
+                        if not data:
+                            alt_key = key.replace('|', ':')
+                            data = lookup_map.get(alt_key)
+                        
+                        if data:
+                            ohlc_source = data.get('live_ohlc') or data.get('prev_ohlc')
+                            if ohlc_source:
+                                results[record['name']] = ohlc_source.get(price_key, 0.0)
                 return results
 
             if status_text:
                 status_text.text(f"Fetching Futures Data... (0/{total_records})")
-            
-            # SEQUENTIAL FETCH to respect Rate Limits
-            completed_count = 0
-            for chunk in chunks:
-                try:
-                    chunk_results = fetch_futures_chunk(chunk)
-                    future_prices.update(chunk_results)
-                except Exception as e:
-                    print(f"Error fetching futures chunk: {e}")
-                    pass
+            with concurrent.futures.ThreadPoolExecutor(max_workers=5) as executor:
+                future_to_chunk = {executor.submit(fetch_futures_chunk, chunk): i for i, chunk in enumerate(chunks)}
                 
-                completed_count += 1
-                progress = min((completed_count / total_chunks) * 0.5, 0.5)
-                if progress_bar:
-                    progress_bar.progress(progress)
-                if status_text:
-                    status_text.text(f"Fetching Futures Data... ({min(completed_count * chunk_size, total_records)}/{total_records})")
-                time.sleep(0.1) # Small delay between chunks
+                completed_count = 0
+                for future in concurrent.futures.as_completed(future_to_chunk):
+                    try:
+                        chunk_results = future.result()
+                        future_prices.update(chunk_results)
+                    except Exception as e:
+                        print(f"Error fetching futures chunk: {e}")
+                        pass
+                    
+                    completed_count += 1
+                    progress = min((completed_count / total_chunks) * 0.5, 0.5)
+                    if progress_bar:
+                        progress_bar.progress(progress)
+                    if status_text:
+                        status_text.text(f"Fetching Futures Data... ({completed_count * chunk_size}/{total_records})")
 
             # Prepare Option Keys to Fetch
             option_keys_to_fetch = []
@@ -707,7 +581,7 @@ if should_run:
                 f_expiry = f_rec['expiry_date'].date()
                 
                 # Extract short symbol for display
-                short_symbol = f_rec.get('name') or symbol
+                short_symbol = f_rec.get('asset_symbol') or f_rec.get('underlying_symbol') or symbol
                 
                 opts = opts_group[opts_group['expiry_date_obj'] == f_expiry]
                 
@@ -745,7 +619,8 @@ if should_run:
             total_opt_keys = len(option_keys_to_fetch)
             
             def fetch_options_chunk(chunk_keys):
-                return get_ltp(chunk_keys, access_token, client_id)
+                keys_str = ",".join(chunk_keys)
+                return get_ltp(keys_str, access_token)
 
             if total_opt_keys > 0:
                 opt_chunks = [option_keys_to_fetch[i:i+chunk_size] for i in range(0, total_opt_keys, chunk_size)]
@@ -754,24 +629,25 @@ if should_run:
                 if status_text:
                     status_text.text(f"Fetching Options Data... (0/{total_opt_keys})")
                 
-                # SEQUENTIAL FETCH to respect Rate Limits
-                completed_count = 0
-                for chunk in opt_chunks:
-                    try:
-                        ltp_data = fetch_options_chunk(chunk)
-                        if ltp_data:
-                            options_data_map.update(ltp_data)
-                    except Exception as e:
-                        print(f"Error fetching options chunk: {e}")
-                        pass
+                with concurrent.futures.ThreadPoolExecutor(max_workers=5) as executor:
+                    future_to_chunk = {executor.submit(fetch_options_chunk, chunk): i for i, chunk in enumerate(opt_chunks)}
                     
-                    completed_count += 1
-                    progress = 0.5 + min((completed_count / total_opt_chunks) * 0.5, 0.5)
-                    if progress_bar:
-                        progress_bar.progress(progress)
-                    if status_text:
-                        status_text.text(f"Fetching Options Data... ({min(completed_count * chunk_size, total_opt_keys)}/{total_opt_keys})")
-                    time.sleep(0.1) # Small delay between chunks
+                    completed_count = 0
+                    for future in concurrent.futures.as_completed(future_to_chunk):
+                        try:
+                            ltp_data = future.result()
+                            if ltp_data:
+                                options_data_map.update(ltp_data)
+                        except Exception as e:
+                            print(f"Error fetching options chunk: {e}")
+                            pass
+                        
+                        completed_count += 1
+                        progress = 0.5 + min((completed_count / total_opt_chunks) * 0.5, 0.5)
+                        if progress_bar:
+                            progress_bar.progress(progress)
+                        if status_text:
+                            status_text.text(f"Fetching Options Data... ({completed_count * chunk_size}/{total_opt_keys})")
 
             # Cleanup Progress
             if progress_bar:
@@ -795,7 +671,24 @@ if should_run:
 
     # Optimize Lookup for Options
     # Create a fast lookup map for options_data_map
-    fast_options_map = options_data_map.copy()
+    fast_options_map = {}
+    for k, v in options_data_map.items():
+        fast_options_map[k] = v
+        
+        # Map by Token from the VALUE object if available
+        # This is the most robust way because the API might return keys in a different format
+        if isinstance(v, dict) and 'instrument_token' in v:
+            token = v['instrument_token']
+            if token:
+                fast_options_map[str(token)] = v
+        
+        # Fallback: Map by Token (suffix) from the key
+        # Key format is typically SEGMENT|TOKEN or SEGMENT:TOKEN
+        try:
+            token_from_key = k.replace(':', '|').split('|')[-1]
+            fast_options_map[token_from_key] = v
+        except:
+            pass
         
     # DEBUG: Show sample of map if empty
     if not fast_options_map and total_opt_keys > 0:
@@ -813,30 +706,16 @@ if should_run:
         # Helper to get data with fallback
         def get_opt_data(key):
             if not key: return None
-            # Try exact match (key is security_id string)
-            return fast_options_map.get(str(key))
+            # Try exact match
+            d = fast_options_map.get(key)
+            if d: return d
             
-        # Helper to get previous close
-        def get_prev_close(d):
-            # Dhan API usually returns 'close' or 'previous_close'
-            return d.get('close') or d.get('previous_close') or d.get('pc') or d.get('cp') or 0.0
-
-        # Helper to calculate percentage change using net_change if available
-        def get_pct_change(d, ltp):
-            # 1. Try net_change field
-            net_change = d.get('net_change')
-            if net_change is not None:
-                # If net_change is available, we can calculate prev_close
-                prev_close = ltp - net_change
-                if prev_close > 0:
-                    return (net_change / prev_close) * 100
-            
-            # 2. Fallback: Try to get previous close explicitly
-            prev_close = get_prev_close(d)
-            if prev_close > 0:
-                return ((ltp - prev_close) / prev_close) * 100
-            
-            return 0.0
+            # Try token match (extract token from request key)
+            try:
+                tok = key.replace(':', '|').split('|')[-1]
+                return fast_options_map.get(tok)
+            except:
+                return None
 
         # CE Data
         ce_key = info['ce_key']
@@ -851,7 +730,7 @@ if should_run:
             if data:
                 ce_ltp = data.get('last_price', 0)
                 ce_vol = data.get('volume', 0)
-                ce_pct = get_pct_change(data, ce_ltp)
+                ce_pct = calc_pct_change(ce_ltp, data.get('cp', 0))
                 # Calculate Contracts
                 lot_size = info.get('ce_lot', 0)
                 if lot_size > 0 and ce_vol > 0:
@@ -875,7 +754,7 @@ if should_run:
             if data:
                 pe_ltp = data.get('last_price', 0)
                 pe_vol = data.get('volume', 0)
-                pe_pct = get_pct_change(data, pe_ltp)
+                pe_pct = calc_pct_change(pe_ltp, data.get('cp', 0))
                 # Calculate Contracts
                 lot_size = info.get('pe_lot', 0)
                 if lot_size > 0 and pe_vol > 0:

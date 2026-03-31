@@ -3,14 +3,42 @@ __pycache__/
 *.py[cod]
 *$py.class
 
-# Caches
-instruments_cache.pkl
-.token_cache
-
-# Streamlit secrets
-.streamlit/secrets.toml
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
 
 # Virtual Environments
 venv/
 env/
-.env
+ENV/
+
+# Streamlit
+.streamlit/
+
+# Local Data Files (Auto-downloaded by app)
+NSE.json
+*.csv
+*.gz
+*.zip
+.token_cache
+instruments_cache.pkl
+
+# VS Code
+.vscode/
+
+# Logs
+*.log
